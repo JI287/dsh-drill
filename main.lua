@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.6
+  夜航 · 钻探合集  v1.7
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -457,10 +457,18 @@ end
 local EQUIP_W = { "rifle", "pistol", "gun", "smg", "sniper", "revolver", "carbine", "shotgun",
 	"sword", "pickaxe", "axe", "dagger", "spear", "hammer", "weapon", "armor", "armour",
 	"helmet", "chestplate", "boot", "glove", "blade", "shield", "shovel", "staff", "wand",
-	"cannon", "laser" }
+	"cannon", "laser", "armor", "armour", "helmet", "chestplate", "leggings", "boots",
+	"boot", "gauntlet", "cape", "cloak", "robe", "ring", "amulet", "bracelet", "trinket" }
 local CONS_W = { "consumable", "potion", "medkit", "bandage", "food", "drink", "health",
 	"apple", "banana", "bread", "meat", "steak", "juice", "syringe" }
 local JUNK_CAT = { "junk", "trash", "scrap", "rubbish", "waste", "misc" }
+local JUNK_NAME = { "shoe", "sneaker", "sandal", "slipper", "tire", "tyre", "wheel", "rim",
+	"pipe", "tube", "jar", "wire", "statue", "bottle", "can", "cup", "plate", "bowl",
+	"gear", "cog", "spring", "bolt", "nut", "screw", "duck", "vase", "teapot", "pot" }
+
+-- 这些明显不是废料（车、矿车之类的大件）
+local NOT_SCRAP = { "minecart", "cart", "wagon", "trolley", "truck", "vehicle", "car",
+	"boat", "train", "drill", "conveyor" }
 
 local PK_PICK_RANGE = 0
 local PK_RF = { pick = nil, lastTry = 0 }
@@ -533,6 +541,14 @@ local function isShopItem(it)
 	if string.find(nm, "shopitem", 1, true) then
 		return true
 	end
+	for _, k in ipairs({ "Price", "Cost", "ShopPrice" }) do
+		local ok, v = pcall(function()
+			return it:GetAttribute(k)
+		end)
+		if ok and type(v) == "number" and v > 0 then
+			return true
+		end
+	end
 	return false
 end
 
@@ -574,6 +590,12 @@ local function classifyItem(it)
 	end
 	if hasWord(nm, EQUIP_W) then
 		return "equip"
+	end
+	if hasWord(nm, NOT_SCRAP) then
+		return nil
+	end
+	if hasWord(nm, JUNK_NAME) then
+		return "junk"
 	end
 	local rar = attrOf(it, "Rarity")
 	if hasWord(cat, JUNK_CAT) then
@@ -697,7 +719,7 @@ local function junkList()
 	local samples = {}
 	for _, it in ipairs(folder:GetChildren()) do
 		local kind = classifyItem(it)
-		if #samples < 12 then
+		if #samples < 40 then
 			table.insert(samples, describeItem(it) .. "→" .. tostring(kind))
 		end
 		if kind == "junk" then
@@ -737,7 +759,7 @@ local function pullOne(item, slot)
 		return true
 	end
 	setItemCF(item, slotCF(slot, root))
-	task.wait(0.10)
+	task.wait(0.18)
 	if drag ~= nil then
 		pcall(function()
 			drag:Cancel()
@@ -1200,7 +1222,7 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	add("执行器", okEx and ex or "未知")
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v1.6")
+	add("版本", "v1.7")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
