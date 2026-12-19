@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.9
+  夜航 · 钻探合集  v2.0
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -599,6 +599,44 @@ local function itemSize(it)
 	return 0
 end
 
+local vehicleCache = { at = 0, boxes = {} }
+
+local function vehicleBoxes()
+	local now = tick()
+	if now - vehicleCache.at < 1.5 then
+		return vehicleCache.boxes
+	end
+	vehicleCache.at = now
+	local boxes = {}
+	pcall(function()
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if (d:IsA("Model") or d:IsA("BasePart")) and hasWord(low(d.Name), NOT_SCRAP) then
+				local ok, pos, sz = pcall(function()
+					if d:IsA("Model") then
+						return d:GetPivot().Position, d:GetExtentsSize()
+					end
+					return d.Position, d.Size
+				end)
+				if ok and pos and sz then
+					table.insert(boxes, { c = pos, s = sz })
+				end
+			end
+		end
+	end)
+	vehicleCache.boxes = boxes
+	return boxes
+end
+
+local function insideVehicle(pos)
+	for _, b in ipairs(vehicleBoxes()) do
+		local d = pos - b.c
+		if math.abs(d.X) <= b.s.X / 2 + 2 and math.abs(d.Y) <= b.s.Y / 2 + 2 and math.abs(d.Z) <= b.s.Z / 2 + 2 then
+			return true
+		end
+	end
+	return false
+end
+
 local function anyAncestorHas(it, words)
 	local p = it
 	local guard = 0
@@ -632,6 +670,10 @@ local function classifyItem(it)
 	end
 	local size = itemSize(it)
 	if size and size > 12 then
+		return nil
+	end
+	local cf = itemCF(it)
+	if cf and insideVehicle(cf.Position) then
 		return nil
 	end
 	return "junk"
@@ -1109,6 +1151,7 @@ local function moduleRow(name, file, tag)
 			return
 		end
 		btn.Text = "下载中…"
+		logToClip("[" .. name .. "] 已点下，开始下载")
 		openStatus.TextColor3 = C.sub
 		openStatus.Text = "  正在下载 " .. file
 		local urls = MODULE_URLS[file]
@@ -1135,6 +1178,7 @@ local function moduleRow(name, file, tag)
 			return
 		end
 		openStatus.Text = string.format("  已下载 %d KB，编译中", math.floor(#src / 1024))
+		logToClip("[" .. name .. "] 下载完成 " .. tostring(#src) .. " 字节，编译中")
 		local fn, cerr = loadstring(src)
 		if not fn then
 			btn.Text = name .. " · 编译失败"
@@ -1145,6 +1189,7 @@ local function moduleRow(name, file, tag)
 		end
 		local before = guiSnapshot()
 		openStatus.Text = "  已编译，执行中…"
+		logToClip("[" .. name .. "] 编译通过，开始执行")
 		local okRun, rerr = pcall(fn)
 		task.wait(1.2)
 		local after = guiSnapshot()
@@ -1298,7 +1343,7 @@ actionRow("环境诊断（模块没反应点这里）", function()
 		return ok and tostring(v) or ("失败 " .. shortMsg(v))
 	end)())
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v1.9")
+	add("版本", "v2.0")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
