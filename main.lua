@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.0
+  夜航 · 钻探合集  v1.1
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -9,10 +9,12 @@ local RAW_BASE = "https://raw.githubusercontent.com/JI287/dsh-drill/main/"
 local SELF_URL = RAW_BASE .. "main.lua"
 
 -- 模块地址表（换成别的托管时只改这里）
+local JSD = "https://cdn.jsdelivr.net/gh/JI287/dsh-drill@main/modules/"
+
 local MODULE_URLS = {
-	["kill.lua"] = RAW_BASE .. "modules/kill.lua",
-	["auto.lua"] = RAW_BASE .. "modules/auto.lua",
-	["general.lua"] = RAW_BASE .. "modules/general.lua",
+	["kill.lua"] = { RAW_BASE .. "modules/kill.lua", JSD .. "kill.lua" },
+	["auto.lua"] = { RAW_BASE .. "modules/auto.lua", JSD .. "auto.lua" },
+	["general.lua"] = { RAW_BASE .. "modules/general.lua", JSD .. "general.lua" },
 }
 
 local Players = game:GetService("Players")
@@ -456,6 +458,73 @@ local BLACK = {
 	HumanoidRootPart = true,
 }
 
+-- 像"能卖钱的废料"的名字（命中优先吸）
+local SCRAP_WORDS = {
+	"gear", "duck", "pipe", "vase", "gold", "bar", "scrap", "junk", "trash",
+	"loot", "coin", "crate", "barrel", "bottle", "rod", "tube", "spring",
+	"bolt", "nut", "screw", "plate", "sheet", "ore", "gem", "shard", "wheel",
+	"齿轮", "鸭", "管", "花瓶", "金砖", "废料",
+}
+
+-- 明显不该碰的东西：人、怪、车
+local BLOCK_WORDS = {
+	"car", "vehicle", "truck", "bus", "bike", "boat", "heli", "plane", "train",
+	"cart", "wagon", "seat", "player", "humanoid", "npc", "monster", "mob",
+	"character", "车",
+}
+
+-- 顺着父链找某类实例（人、座椅在父模型里，不在零件本身）
+local function chainHasClass(obj, cls)
+	local p = obj
+	local guard = 0
+	while p and p ~= workspace and guard < 40 do
+		local ok, found = pcall(function()
+			return p:FindFirstChildOfClass(cls)
+		end)
+		if ok and found then
+			return true
+		end
+		p = p.Parent
+		guard = guard + 1
+	end
+	return false
+end
+
+local function nameHits(text, words)
+	local low = string.lower(text)
+	for _, w in ipairs(words) do
+		if string.find(low, string.lower(w), 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- 只认小件废料；人 / 怪 / 车一律排除
+local function looksLikeScrap(part, model)
+	local tag = part.Name .. " " .. (model and model.Name or "")
+	if chainHasClass(part, "Humanoid") then
+		return false
+	end
+	if chainHasClass(part, "VehicleSeat") or chainHasClass(part, "Seat") then
+		return false
+	end
+	if nameHits(tag, BLOCK_WORDS) then
+		return false
+	end
+	local okSz, sizeMax = pcall(function()
+		local sz = part.Size
+		return math.max(sz.X, sz.Y, sz.Z)
+	end)
+	if okSz and sizeMax and sizeMax > 8 then
+		return false
+	end
+	if nameHits(tag, SCRAP_WORDS) then
+		return true
+	end
+	return true
+end
+
 local pulled = setmetatable({}, { __mode = "k" })
 
 local function scrapTargets()
@@ -470,32 +539,22 @@ local function scrapTargets()
 	local used = {}
 
 	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("BasePart") and not obj.Anchored and not BLACK[obj.Name] then
-			local ok = true
-			if obj:IsDescendantOf(char) or pulled[obj] then
-				ok = false
-			end
-			if ok then
+		if obj:IsA("BasePart") and not obj.Anchored and not BLACK[obj.Name] and not pulled[obj] then
+			if not obj:IsDescendantOf(char) then
 				local model = obj:FindFirstAncestorOfClass("Model")
-				if model then
-					if model:FindFirstChildOfClass("Humanoid") then
-						ok = false
-					end
-				end
-			end
-			if ok then
-				local okPos, pos = pcall(function()
-					return obj.Position
-				end)
-				if okPos and pos and (pos - origin).Magnitude <= range then
-					local model = obj:FindFirstAncestorOfClass("Model")
-					if model then
-						if not used[model] then
-							used[model] = true
-							table.insert(out, { part = obj, model = model })
+				if looksLikeScrap(obj, model) then
+					local okPos, pos = pcall(function()
+						return obj.Position
+					end)
+					if okPos and pos and (pos - origin).Magnitude <= range then
+						if model then
+							if not used[model] then
+								used[model] = true
+								table.insert(out, { part = obj, model = model })
+							end
+						else
+							table.insert(out, { part = obj })
 						end
-					else
-						table.insert(out, { part = obj })
 					end
 				end
 			end
@@ -515,14 +574,14 @@ local function pullScrap()
 	local n = 0
 
 	for _, item in ipairs(list) do
-		if n >= 150 then
+		if n >= 120 then
 			break
 		end
 		local part = item.part
 		if part and part.Parent and not pulled[part] then
 			local a = math.random() * math.pi * 2
-			local r = math.random() * 4
-			local target = base + Vector3.new(math.cos(a) * r, 2.2, math.sin(a) * r)
+			local r = 2 + math.random() * 2
+			local target = base + Vector3.new(math.cos(a) * r, 1.6, math.sin(a) * r)
 			local ok = pcall(function()
 				if item.model and item.model.Parent and item.model.PrimaryPart == part then
 					item.model:PivotTo(CFrame.new(target))
@@ -766,24 +825,58 @@ openStatus.LayoutOrder = nextOrder()
 
 section("挂机模块")
 
+local function shortMsg(v)
+	local t = tostring(v)
+	if #t > 90 then
+		t = string.sub(t, 1, 90) .. "…"
+	end
+	return t
+end
+
 local function moduleRow(name, file, tag)
 	local btn = actionRow(name, function()
 		if state.loaded[tag] then
 			btn.Text = name .. " · 已加载"
 			return
 		end
-		btn.Text = name .. " · 加载中"
-		local url = MODULE_URLS[file] or (RAW_BASE .. "modules/" .. file)
-		local ok, err = pcall(function()
-			local src = game:HttpGet(url)
-			loadstring(src)()
-		end)
-		if ok then
+		btn.Text = "下载中…"
+		openStatus.Text = "  正在下载 " .. file
+		local urls = MODULE_URLS[file]
+		if type(urls) == "string" then
+			urls = { urls }
+		end
+		local src, why = nil, "无可用源"
+		for i, url in ipairs(urls) do
+			openStatus.Text = string.format("  下载 %s（第 %d 源）", file, i)
+			local okSrc, got = pcall(function()
+				return game:HttpGet(url)
+			end)
+			if okSrc and type(got) == "string" and #got > 200 then
+				src = got
+				break
+			end
+			why = okSrc and ("内容异常 " .. tostring(type(got) == "string" and #got or type(got))) or shortMsg(got)
+		end
+		if not src then
+			btn.Text = name .. " · 下载失败"
+			openStatus.Text = "  下载失败：" .. why
+			return
+		end
+		openStatus.Text = string.format("  已下载 %d KB，执行中", math.floor(#src / 1024))
+		local fn, cerr = loadstring(src)
+		if not fn then
+			btn.Text = name .. " · 编译失败"
+			openStatus.Text = "  编译失败：" .. shortMsg(cerr)
+			return
+		end
+		local okRun, rerr = pcall(fn)
+		if okRun then
 			state.loaded[tag] = true
 			btn.Text = name .. " · 已加载"
+			openStatus.Text = "  " .. name .. " 已启动，看画面里的新窗口"
 		else
-			btn.Text = name .. " · 失败"
-			warn("[夜航] 加载失败 " .. tostring(err))
+			btn.Text = name .. " · 报错"
+			openStatus.Text = "  运行报错：" .. shortMsg(rerr)
 		end
 	end)
 	return btn
@@ -897,6 +990,35 @@ gui.AncestryChanged:Connect(function(_, parent)
 end)
 
 section("其他")
+
+actionRow("环境诊断（模块没反应点这里）", function()
+	local bits = {}
+	local function add(k, v)
+		table.insert(bits, k .. "=" .. tostring(v))
+	end
+	local okEx, ex = pcall(function()
+		return identifyexecutor()
+	end)
+	add("执行器", okEx and ex or "未知")
+	add("loadstring", type(loadstring) == "function" and "有" or "无")
+	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
+	add("PlaceId", game.PlaceId)
+	local urls = MODULE_URLS["kill.lua"]
+	if type(urls) == "string" then
+		urls = { urls }
+	end
+	for i, url in ipairs(urls) do
+		local okSrc, src = pcall(function()
+			return game:HttpGet(url)
+		end)
+		add("源" .. i, okSrc and ("OK " .. tostring(type(src) == "string" and #src or "?")) or ("失败 " .. shortMsg(src)))
+	end
+	local text = table.concat(bits, " | ")
+	openStatus.Text = "  " .. shortMsg(text)
+	pcall(function()
+		setclipboard(text)
+	end)
+end)
 
 actionRow("复制本脚本链接", function()
 	pcall(function()
