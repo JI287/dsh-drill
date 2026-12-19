@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.2
+  夜航 · 钻探合集  v1.3
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -35,6 +35,8 @@ local state = {
 	jump = false,
 	loaded = {},
 	scrapCount = 0,
+	recent = {},
+	scanInfo = "",
 }
 
 -- 吸废料范围档位：全图优先，往下收
@@ -537,8 +539,15 @@ local function scrapTargets()
 	local origin = hrp.Position
 	local range = RANGES[state.rangeIdx] or 1e9
 	local used = {}
+	local seenParts, seenFree = 0, 0
 
 	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			seenParts = seenParts + 1
+			if not obj.Anchored then
+				seenFree = seenFree + 1
+			end
+		end
 		if obj:IsA("BasePart") and not obj.Anchored and not BLACK[obj.Name] and not pulled[obj] then
 			if not obj:IsDescendantOf(char) then
 				local model = obj:FindFirstAncestorOfClass("Model")
@@ -560,6 +569,7 @@ local function scrapTargets()
 			end
 		end
 	end
+	state.scanInfo = string.format("零件%d/未固定%d", seenParts, seenFree)
 	return out
 end
 
@@ -594,6 +604,10 @@ local function pullScrap()
 			if ok then
 				pulled[part] = true
 				n = n + 1
+				table.insert(state.recent, 1, part.Name)
+				while #state.recent > 12 do
+					table.remove(state.recent)
+				end
 			end
 		end
 	end
@@ -1012,6 +1026,9 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	add("执行器", okEx and ex or "未知")
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
+	add("版本", "v1.3")
+	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
+	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("PlaceId", game.PlaceId)
 	add("gethui", (function()
 		local ok, v = pcall(function()
