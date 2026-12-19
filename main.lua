@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.4
+  夜航 · 钻探合集  v1.5
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -453,207 +453,306 @@ local function startFly()
 	end)
 end
 
--- ===== 吸废料 =====
-local BLACK = {
-	Baseplate = true,
-	SpawnLocation = true,
-	Camera = true,
-	Workspace = true,
-	HumanoidRootPart = true,
-}
+-- ===== 吸废料（对齐上游通用脚本：属性判定 + DragService + Pickup 远程）=====
+local EQUIP_W = { "rifle", "pistol", "gun", "smg", "sniper", "revolver", "carbine", "shotgun",
+	"sword", "pickaxe", "axe", "dagger", "spear", "hammer", "weapon", "armor", "armour",
+	"helmet", "chestplate", "boot", "glove", "blade", "shield", "shovel", "staff", "wand",
+	"cannon", "laser" }
+local CONS_W = { "consumable", "potion", "medkit", "bandage", "food", "drink", "health",
+	"apple", "banana", "bread", "meat", "steak", "juice", "syringe" }
+local JUNK_CAT = { "junk", "trash", "scrap", "rubbish", "waste", "misc" }
 
--- 像"能卖钱的废料"的名字（命中优先吸）
-local SCRAP_WORDS = {
-	"gear", "duck", "pipe", "vase", "gold", "bar", "scrap", "junk", "trash",
-	"loot", "coin", "crate", "barrel", "bottle", "rod", "tube", "spring",
-	"bolt", "nut", "screw", "plate", "sheet", "ore", "gem", "shard", "wheel",
-	"齿轮", "鸭", "管", "花瓶", "金砖", "废料",
-}
+local PK_PICK_RANGE = 27.8
+local PK_RF = { pick = nil, lastTry = 0 }
 
--- 明显不该碰的东西：人、怪、车
-local BLOCK_WORDS = {
-	"car", "vehicle", "truck", "bus", "bike", "boat", "heli", "plane", "train",
-	"cart", "wagon", "seat", "player", "humanoid", "npc", "monster", "mob",
-	"character", "pet", "companion", "宠物", "车",
-	" arm", "arm ", " leg", "leg ", "torso", "handle", "hair", "face",
-	"accessory", "shirt", "pants", "light", "limb", "foot", "hand",
-}
+local function drillSvc(name)
+	local ok, s = pcall(function()
+		return game:GetService(name)
+	end)
+	if ok then
+		return s
+	end
+	return nil
+end
 
--- 顺着父链找某类实例（人、座椅在父模型里，不在零件本身）
-local function chainHasClass(obj, cls)
-	local p = obj
-	local guard = 0
-	while p and p ~= workspace and guard < 40 do
-		local ok, found = pcall(function()
-			return p:FindFirstChildOfClass(cls)
+local function rootPart()
+	local ch = LP.Character
+	return ch and ch:FindFirstChild("HumanoidRootPart") or nil
+end
+
+local function attrOf(o, k)
+	local ok, v = pcall(function()
+		return o:GetAttribute(k)
+	end)
+	if ok and v ~= nil then
+		return tostring(v)
+	end
+	return nil
+end
+
+local function low(v)
+	return string.lower(tostring(v or ""))
+end
+
+local function hasWord(str, list)
+	for i = 1, #list do
+		if string.find(str, list[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function itemCategory(it)
+	return low(attrOf(it, "DisplayCategory") or attrOf(it, "Category") or attrOf(it, "Class") or attrOf(it, "DisplaySlot"))
+end
+
+local function isCorpse(it)
+	local cat = itemCategory(it)
+	if string.find(cat, "corpse", 1, true) then
+		return true
+	end
+	local nm = low(it.Name)
+	return string.find(nm, "corpse", 1, true) ~= nil or attrOf(it, "Category") == "Corpse"
+end
+
+local function isFuel(it)
+	local f = it:GetAttribute("Fuel")
+	if type(f) == "number" and f > 0 then
+		return true
+	end
+	return it.Name == "GasCan"
+end
+
+-- 上游的分类顺序，废料 = 剩下的能捡的东西
+local function classifyItem(it)
+	if it == nil or isCorpse(it) then
+		return nil
+	end
+	if isFuel(it) then
+		return "fuel"
+	end
+	if it:GetAttribute("Ammo") ~= nil or it:GetAttribute("SwingRate") ~= nil then
+		return "equip"
+	end
+	local cat = itemCategory(it)
+	local nm = low(it.Name)
+	if it:IsA("Tool") then
+		return "equip"
+	end
+	if hasWord(cat, EQUIP_W) then
+		return "equip"
+	end
+	if hasWord(cat, CONS_W) then
+		return "consum"
+	end
+	if hasWord(nm, CONS_W) then
+		return "consum"
+	end
+	if hasWord(nm, EQUIP_W) then
+		return "equip"
+	end
+	local rar = attrOf(it, "Rarity")
+	if hasWord(cat, JUNK_CAT) then
+		return "junk"
+	end
+	if rar ~= nil and rar ~= "" then
+		return "junk"
+	end
+	return nil
+end
+
+local function itemCF(it)
+	local cf = nil
+	pcall(function()
+		if it:IsA("Model") then
+			cf = it:GetPivot()
+		elseif it:IsA("BasePart") then
+			cf = it.CFrame
+		else
+			local bp = it:FindFirstChildWhichIsA("BasePart", true)
+			cf = bp and bp.CFrame or nil
+		end
+	end)
+	return cf
+end
+
+local function setItemCF(it, cf)
+	pcall(function()
+		if it:IsA("Model") then
+			it:PivotTo(cf)
+		elseif it:IsA("BasePart") then
+			it.CFrame = cf
+		else
+			local bp = it:FindFirstChildWhichIsA("BasePart", true)
+			if bp then
+				bp.CFrame = cf
+			end
+		end
+	end)
+end
+
+local function ownedByOther(it)
+	local part = it
+	if not it:IsA("BasePart") then
+		part = it:FindFirstChildWhichIsA("BasePart", true)
+	end
+	if part == nil then
+		return false
+	end
+	local owner = nil
+	pcall(function()
+		owner = part:GetNetworkOwner()
+	end)
+	return owner ~= nil and owner:IsA("Player") and owner ~= LP
+end
+
+local function pickupRemote()
+	if PK_RF.pick ~= nil and PK_RF.pick.Parent ~= nil then
+		return PK_RF.pick
+	end
+	local now = tick()
+	if now - PK_RF.lastTry < 2 then
+		return nil
+	end
+	PK_RF.lastTry = now
+	local svc = drillSvc("CarryInventoryService")
+	if svc == nil then
+		return nil
+	end
+	local rf = nil
+	pcall(function()
+		rf = svc:FindFirstChild("RF") or svc.RF
+	end)
+	if rf ~= nil then
+		pcall(function()
+			PK_RF.pick = rf:FindFirstChild("Pickup") or rf.Pickup
 		end)
-		if ok and found then
-			return true
-		end
-		p = p.Parent
-		guard = guard + 1
 	end
-	return false
+	return PK_RF.pick
 end
 
-local function nameHits(text, words)
-	local low = string.lower(text)
-	for _, w in ipairs(words) do
-		if string.find(low, string.lower(w), 1, true) then
-			return true
-		end
-	end
-	return false
+local function slotCF(i, root)
+	local ang = (i or 1) * 2.399963
+	local r = 5 + 0.6 * math.sqrt((i or 1) * 4)
+	local localCF = CFrame.new(math.cos(ang) * r, 2.5, math.abs(math.sin(ang)) * r * 0.9 + 1.5)
+	local world = (root.CFrame * localCF).Position
+	return CFrame.new(world, Vector3.new(root.Position.X, world.Y, root.Position.Z))
 end
 
--- 只认小件废料；人 / 怪 / 车一律排除
-local function inAnyCharacter(part)
-	for _, pl in ipairs(Players:GetPlayers()) do
-		local ch = pl.Character
-		if ch and part:IsDescendantOf(ch) then
-			return true
-		end
-	end
-	return false
-end
-
-local function hasPrompt(part, model)
-	local target = model or part
-	local ok, found = pcall(function()
-		return target:FindFirstChild("ProximityPrompt", true)
+local function itemFolder()
+	local ok, f = pcall(function()
+		return workspace:FindFirstChild("Items")
 	end)
-	return ok and found ~= nil
+	return ok and f or nil
 end
 
-local function looksLikeScrap(part, model)
-	local tag = part.Name .. " " .. (model and model.Name or "")
-	-- 任何玩家角色身上的东西都不碰
-	if inAnyCharacter(part) then
-		return false
+local function describeItem(it)
+	local bits = { it.Name }
+	local rar = attrOf(it, "Rarity")
+	local cat = attrOf(it, "Category") or attrOf(it, "DisplayCategory") or attrOf(it, "Class")
+	if rar then
+		table.insert(bits, "R=" .. rar)
 	end
-	if chainHasClass(part, "Humanoid") then
-		return false
+	if cat then
+		table.insert(bits, "C=" .. cat)
 	end
-	if chainHasClass(part, "VehicleSeat") or chainHasClass(part, "Seat") then
-		return false
-	end
-	if nameHits(tag, BLOCK_WORDS) then
-		return false
-	end
-	local okSz, sizeMax = pcall(function()
-		local sz = part.Size
-		return math.max(sz.X, sz.Y, sz.Z)
-	end)
-	if okSz and sizeMax and sizeMax > 8 then
-		return false
-	end
-	-- 严格模式：名字像废料，或者带交互提示（能捡）
-	if nameHits(tag, SCRAP_WORDS) then
-		return true
-	end
-	if hasPrompt(part, model) then
-		return true
-	end
-	if state.looseMode then
-		return true
-	end
-	return false
+	return table.concat(bits, ":")
 end
 
-local pulled = setmetatable({}, { __mode = "k" })
-
-local function scrapTargets()
+local function junkList()
 	local out = {}
-	local char = LP.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hrp then
+	local folder = itemFolder()
+	local root = rootPart()
+	if not folder or not root then
 		return out
 	end
-	local origin = hrp.Position
-	local range = RANGES[state.rangeIdx] or 1e9
-	local used = {}
-	local seenParts, seenFree = 0, 0
-	state.samples = {}
+	local lim = RANGES[state.rangeIdx] or 1e9
+	local samples = {}
+	for _, it in ipairs(folder:GetChildren()) do
+		local kind = classifyItem(it)
+		if #samples < 12 then
+			table.insert(samples, describeItem(it) .. "→" .. tostring(kind))
+		end
+		if kind == "junk" then
+			local cf = itemCF(it)
+			if cf then
+				local d = (cf.Position - root.Position).Magnitude
+				if d <= lim then
+					table.insert(out, { item = it, dist = d })
+				end
+			end
+		end
+	end
+	state.samples = samples
+	table.sort(out, function(a, b)
+		return a.dist < b.dist
+	end)
+	return out
+end
 
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("BasePart") then
-			seenParts = seenParts + 1
-			if not obj.Anchored then
-				seenFree = seenFree + 1
-			end
+local function pullOne(item, slot)
+	local root = rootPart()
+	local from = itemCF(item)
+	if root == nil or from == nil or item.Parent == nil then
+		return false
+	end
+	if ownedByOther(item) then
+		return false
+	end
+	local drag = drillSvc("DragService")
+	if drag ~= nil then
+		pcall(function()
+			drag:Request(item)
+		end)
+	end
+	task.wait(0.12)
+	if item.Parent == nil then
+		return true
+	end
+	setItemCF(item, slotCF(slot, root))
+	task.wait(0.10)
+	if drag ~= nil then
+		pcall(function()
+			drag:Cancel()
+		end)
+	end
+	local pick = pickupRemote()
+	if pick ~= nil then
+		pcall(function()
+			pick:InvokeServer(item)
+		end)
+		task.wait(0.05)
+	end
+	return item.Parent == nil
+end
+
+local function pullPass()
+	local root = rootPart()
+	if root == nil then
+		return 0
+	end
+	local list = junkList()
+	local n = 0
+	for i, rec in ipairs(list) do
+		if n >= 20 then
+			break
 		end
-		if obj:IsA("BasePart") and not obj.Anchored and #state.samples < 24 then
-			local okN, nm = pcall(function()
-				local m = obj:FindFirstAncestorOfClass("Model")
-				return obj.Name .. (m and ("@" .. m.Name) or "")
-			end)
-			if okN and nm then
-				table.insert(state.samples, nm)
-			end
-		end
-		if obj:IsA("BasePart") and not obj.Anchored and not BLACK[obj.Name] and not pulled[obj] then
-			if not obj:IsDescendantOf(char) then
-				local model = obj:FindFirstAncestorOfClass("Model")
-				if looksLikeScrap(obj, model) then
-					local okPos, pos = pcall(function()
-						return obj.Position
-					end)
-					if okPos and pos and (pos - origin).Magnitude <= range then
-						if model then
-							if not used[model] then
-								used[model] = true
-								table.insert(out, { part = obj, model = model })
-							end
-						else
-							table.insert(out, { part = obj })
-						end
+		local cf = itemCF(rec.item)
+		if cf ~= nil and rec.item.Parent ~= nil then
+			local d = (cf.Position - root.Position).Magnitude
+			if d > PK_PICK_RANGE then
+				if pullOne(rec.item, i) then
+					n = n + 1
+					table.insert(state.recent, 1, rec.item.Name)
+					while #state.recent > 12 do
+						table.remove(state.recent)
 					end
 				end
 			end
 		end
 	end
-	state.scanInfo = string.format("零件%d/未固定%d", seenParts, seenFree)
-	return out
-end
-
-local function pullScrap()
-	local char = LP.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hrp then
-		return 0
-	end
-	local list = scrapTargets()
-	local base = hrp.Position
-	local n = 0
-
-	for _, item in ipairs(list) do
-		if n >= 120 then
-			break
-		end
-		local part = item.part
-		if part and part.Parent and not pulled[part] then
-			local a = math.random() * math.pi * 2
-			local r = 2 + math.random() * 2
-			local target = base + Vector3.new(math.cos(a) * r, 1.6, math.sin(a) * r)
-			local ok = pcall(function()
-				if item.model and item.model.Parent and item.model.PrimaryPart == part then
-					item.model:PivotTo(CFrame.new(target))
-				else
-					part.CFrame = CFrame.new(target)
-				end
-				part.AssemblyLinearVelocity = Vector3.zero
-				part.AssemblyAngularVelocity = Vector3.zero
-			end)
-			if ok then
-				pulled[part] = true
-				n = n + 1
-				table.insert(state.recent, 1, part.Name)
-				while #state.recent > 12 do
-					table.remove(state.recent)
-				end
-			end
-		end
-	end
+	state.scanInfo = string.format("物品%d/可吸%d", #list, n)
 	return n
 end
 
@@ -804,10 +903,6 @@ end, function()
 		state.rangeIdx = 1
 	end
 	setRangeText(RANGE_LABEL[state.rangeIdx])
-end)
-
-switchRow("宽松模式（小件全吸）", false, function(on)
-	state.looseMode = on
 end)
 
 local scrapInfo = label(bodyList, "已吸附 0", 11, nil, C.sub)
@@ -985,12 +1080,12 @@ end)
 task.spawn(function()
 	while gui.Parent do
 		if state.scrap then
-			local ok, n = pcall(pullScrap)
+			local ok, n = pcall(pullPass)
 			if ok and n > 0 then
 				state.scrapCount = state.scrapCount + n
 			end
 			scrapInfo.Text = "  已吸附 " .. tostring(state.scrapCount)
-			task.wait(0.22)
+			task.wait(0.2)
 		else
 			task.wait(0.5)
 		end
@@ -1073,7 +1168,7 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	add("执行器", okEx and ex or "未知")
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v1.4")
+	add("版本", "v1.5")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
