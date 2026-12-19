@@ -41,6 +41,7 @@ local state = {
 	samples = {},
 	moduleLog = {},
 	movedCount = 0,
+	pickedCount = 0,
 }
 
 -- 吸废料范围档位：全图优先，往下收
@@ -487,7 +488,7 @@ local BLOCK_EXTRA = { "ghost", "soul", "spirit", "grave", "tomb", "coffin", "und
 local NOT_SCRAP = { "minecart", "cart", "wagon", "trolley", "truck", "vehicle", "car",
 	"boat", "train", "drill", "conveyor" }
 
-local PK_PICK_RANGE = 0
+local PK_PICK_RANGE = 2
 local PK_RF = { pick = nil, lastTry = 0 }
 
 local function drillSvc(name)
@@ -836,21 +837,26 @@ local function pullOne(item, slot)
 	if root == nil or from == nil or item.Parent == nil then
 		return false
 	end
-	if ownedByOther(item) then
-		return false
-	end
 	local drag = drillSvc("DragService")
 	if drag ~= nil then
 		pcall(function()
 			drag:Request(item)
 		end)
+		task.wait(0.12)
 	end
-	task.wait(0.12)
 	if item.Parent == nil then
+		state.pickedCount = state.pickedCount + 1
 		return true
 	end
-	setItemCF(item, slotCF(slot, root))
-	task.wait(0.18)
+	local target = slotCF(slot, root)
+	setItemCF(item, target)
+	task.wait(0.10)
+	-- 服务器偶尔把东西拉回去，再按一次
+	local back = itemCF(item)
+	if back ~= nil and (back.Position - target.Position).Magnitude > 3 then
+		setItemCF(item, target)
+		task.wait(0.05)
+	end
 	if drag ~= nil then
 		pcall(function()
 			drag:Cancel()
@@ -858,24 +864,24 @@ local function pullOne(item, slot)
 	end
 	local pick = pickupRemote()
 	if pick ~= nil then
-		pcall(function()
-			pick:InvokeServer(item)
-		end)
-		task.wait(0.12)
-		if item.Parent ~= nil then
+		for _ = 1, 2 do
 			pcall(function()
 				pick:InvokeServer(item)
 			end)
-			task.wait(0.08)
+			task.wait(0.10)
+			if item.Parent == nil then
+				state.pickedCount = state.pickedCount + 1
+				return true
+			end
 		end
 	end
-	if item.Parent == nil then
-		return true
-	end
-	-- 没进背包，但确实拖到身上了，也算这一步走通
 	local now = itemCF(item)
-	if now ~= nil and root ~= nil and (now.Position - root.Position).Magnitude < 12 then
+	if now ~= nil and (now.Position - root.Position).Magnitude < 15 then
 		state.movedCount = state.movedCount + 1
+		table.insert(state.recent, 1, item.Name)
+		while #state.recent > 12 do
+			table.remove(state.recent)
+		end
 		return true
 	end
 	return false
@@ -898,10 +904,6 @@ local function pullPass()
 			if d > PK_PICK_RANGE then
 				if pullOne(rec.item, i) then
 					n = n + 1
-					table.insert(state.recent, 1, rec.item.Name)
-					while #state.recent > 12 do
-						table.remove(state.recent)
-					end
 				end
 			end
 		end
@@ -1388,12 +1390,13 @@ actionRow("环境诊断（模块没反应点这里）", function()
 		return ok and tostring(v) or ("失败 " .. shortMsg(v))
 	end)())
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v2.4")
+	add("版本", "v3.0")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
 	add("模块日志", #state.moduleLog > 0 and table.concat(state.moduleLog, " || ") or "无")
 	add("拖到身上", tostring(state.movedCount))
+	add("进背包", tostring(state.pickedCount))
 	add("拾取服务", (function()
 		local t = {}
 		pcall(function()
