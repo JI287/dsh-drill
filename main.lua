@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.3
+  夜航 · 钻探合集  v1.4
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -37,6 +37,8 @@ local state = {
 	scrapCount = 0,
 	recent = {},
 	scanInfo = "",
+	looseMode = false,
+	samples = {},
 }
 
 -- 吸废料范围档位：全图优先，往下收
@@ -473,6 +475,8 @@ local BLOCK_WORDS = {
 	"car", "vehicle", "truck", "bus", "bike", "boat", "heli", "plane", "train",
 	"cart", "wagon", "seat", "player", "humanoid", "npc", "monster", "mob",
 	"character", "pet", "companion", "宠物", "车",
+	" arm", "arm ", " leg", "leg ", "torso", "handle", "hair", "face",
+	"accessory", "shirt", "pants", "light", "limb", "foot", "hand",
 }
 
 -- 顺着父链找某类实例（人、座椅在父模型里，不在零件本身）
@@ -503,8 +507,30 @@ local function nameHits(text, words)
 end
 
 -- 只认小件废料；人 / 怪 / 车一律排除
+local function inAnyCharacter(part)
+	for _, pl in ipairs(Players:GetPlayers()) do
+		local ch = pl.Character
+		if ch and part:IsDescendantOf(ch) then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasPrompt(part, model)
+	local target = model or part
+	local ok, found = pcall(function()
+		return target:FindFirstChild("ProximityPrompt", true)
+	end)
+	return ok and found ~= nil
+end
+
 local function looksLikeScrap(part, model)
 	local tag = part.Name .. " " .. (model and model.Name or "")
+	-- 任何玩家角色身上的东西都不碰
+	if inAnyCharacter(part) then
+		return false
+	end
 	if chainHasClass(part, "Humanoid") then
 		return false
 	end
@@ -521,10 +547,17 @@ local function looksLikeScrap(part, model)
 	if okSz and sizeMax and sizeMax > 8 then
 		return false
 	end
+	-- 严格模式：名字像废料，或者带交互提示（能捡）
 	if nameHits(tag, SCRAP_WORDS) then
 		return true
 	end
-	return true
+	if hasPrompt(part, model) then
+		return true
+	end
+	if state.looseMode then
+		return true
+	end
+	return false
 end
 
 local pulled = setmetatable({}, { __mode = "k" })
@@ -540,12 +573,22 @@ local function scrapTargets()
 	local range = RANGES[state.rangeIdx] or 1e9
 	local used = {}
 	local seenParts, seenFree = 0, 0
+	state.samples = {}
 
 	for _, obj in ipairs(workspace:GetDescendants()) do
 		if obj:IsA("BasePart") then
 			seenParts = seenParts + 1
 			if not obj.Anchored then
 				seenFree = seenFree + 1
+			end
+		end
+		if obj:IsA("BasePart") and not obj.Anchored and #state.samples < 24 then
+			local okN, nm = pcall(function()
+				local m = obj:FindFirstAncestorOfClass("Model")
+				return obj.Name .. (m and ("@" .. m.Name) or "")
+			end)
+			if okN and nm then
+				table.insert(state.samples, nm)
 			end
 		end
 		if obj:IsA("BasePart") and not obj.Anchored and not BLACK[obj.Name] and not pulled[obj] then
@@ -761,6 +804,10 @@ end, function()
 		state.rangeIdx = 1
 	end
 	setRangeText(RANGE_LABEL[state.rangeIdx])
+end)
+
+switchRow("宽松模式（小件全吸）", false, function(on)
+	state.looseMode = on
 end)
 
 local scrapInfo = label(bodyList, "已吸附 0", 11, nil, C.sub)
@@ -1026,9 +1073,10 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	add("执行器", okEx and ex or "未知")
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v1.3")
+	add("版本", "v1.4")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
+	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
 	add("PlaceId", game.PlaceId)
 	add("gethui", (function()
 		local ok, v = pcall(function()
