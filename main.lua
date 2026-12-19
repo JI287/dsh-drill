@@ -1,0 +1,908 @@
+--[[
+  夜航 · 钻探合集  v1.0
+  一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
+  用法：把一个 raw 直链丢进注入器执行即可
+]]
+
+local RAW_BASE = "https://raw.githubusercontent.com/JI287/dsh-drill/main/"
+
+local SELF_URL = RAW_BASE .. "main.lua"
+
+-- 模块地址表（换成别的托管时只改这里）
+local MODULE_URLS = {
+	["kill.lua"] = RAW_BASE .. "modules/kill.lua",
+	["auto.lua"] = RAW_BASE .. "modules/auto.lua",
+	["general.lua"] = RAW_BASE .. "modules/general.lua",
+}
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local LP = Players.LocalPlayer
+
+-- ===== 状态 =====
+local state = {
+	fly = false,
+	speed = 55,
+	scrap = false,
+	rangeIdx = 1,
+	opening = false,
+	walk = false,
+	jump = false,
+	loaded = {},
+	scrapCount = 0,
+}
+
+-- 吸废料范围档位：全图优先，往下收
+local RANGES = { 1e9, 20000, 5000, 1000, 500, 200, 100 }
+local RANGE_LABEL = { "全图", "2万", "5000", "1000", "500", "200", "100" }
+
+-- ===== 颜色 =====
+local C = {
+	bg = Color3.fromRGB(18, 20, 26),
+	bar = Color3.fromRGB(28, 32, 42),
+	line = Color3.fromRGB(60, 80, 96),
+	txt = Color3.fromRGB(232, 240, 245),
+	sub = Color3.fromRGB(150, 165, 178),
+	acc = Color3.fromRGB(64, 224, 200),
+	off = Color3.fromRGB(46, 50, 60),
+	on = Color3.fromRGB(38, 110, 96),
+	danger = Color3.fromRGB(150, 55, 62),
+}
+
+-- ===== 容器 =====
+local function getContainer()
+	local ok, hui = pcall(function()
+		return gethui and gethui()
+	end)
+	if ok and hui then
+		return hui
+	end
+	local ok2, cg = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok2 and cg then
+		return cg
+	end
+	return LP:WaitForChild("PlayerGui")
+end
+
+local holder = getContainer()
+local old = holder:FindFirstChild("NightDrillPanel")
+if old then
+	old:Destroy()
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "NightDrillPanel"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 9999
+gui.Parent = holder
+
+-- ===== 组件工具 =====
+local function corner(o, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r or 8)
+	c.Parent = o
+	return c
+end
+
+local function stroke(o, color, w)
+	local s = Instance.new("UIStroke")
+	s.Color = color or C.line
+	s.Thickness = w or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = o
+	return s
+end
+
+local function label(parent, text, size, pos, color, font, align)
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.Text = text
+	t.TextSize = size or 13
+	t.Font = font or Enum.Font.GothamMedium
+	t.TextColor3 = color or C.txt
+	t.TextXAlignment = align or Enum.TextXAlignment.Left
+	t.TextYAlignment = Enum.TextYAlignment.Center
+	t.Size = UDim2.new(0, 100, 0, 20)
+	if pos then
+		t.Position = pos
+	end
+	t.Parent = parent
+	return t
+end
+
+-- ===== 主面板 =====
+local panel = Instance.new("Frame")
+panel.Name = "main"
+panel.Size = UDim2.new(0, 306, 0, 372)
+panel.Position = UDim2.new(0, 14, 0, 90)
+panel.BackgroundColor3 = C.bg
+panel.BackgroundTransparency = 0.04
+panel.BorderSizePixel = 0
+panel.Active = true
+panel.Parent = gui
+corner(panel, 12)
+stroke(panel, C.line, 1)
+
+local top = Instance.new("Frame")
+top.Name = "top"
+top.Size = UDim2.new(1, -12, 0, 30)
+top.Position = UDim2.new(0, 6, 0, 6)
+top.BackgroundColor3 = C.bar
+top.BorderSizePixel = 0
+top.Parent = panel
+corner(top, 8)
+
+local title = label(top, "夜航 · 钻探合集", 13, UDim2.new(0, 10, 0, 0), C.txt, Enum.Font.GothamBold)
+title.Size = UDim2.new(1, -90, 1, 0)
+
+local function topBtn(text, x, color)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, 26, 0, 20)
+	b.Position = UDim2.new(1, x, 0, 5)
+	b.BackgroundColor3 = color or C.off
+	b.Text = text
+	b.TextSize = 14
+	b.Font = Enum.Font.GothamBold
+	b.TextColor3 = C.txt
+	b.AutoButtonColor = true
+	b.BorderSizePixel = 0
+	b.Parent = top
+	corner(b, 6)
+	return b
+end
+
+local foldBtn = topBtn("－", -58)
+local closeBtn = topBtn("×", -29, C.danger)
+
+-- 滚动内容区
+local scroll = Instance.new("ScrollingFrame")
+scroll.Name = "body"
+scroll.Size = UDim2.new(1, -12, 1, -48)
+scroll.Position = UDim2.new(0, 6, 0, 42)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 2
+scroll.ScrollBarImageColor3 = C.line
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.Parent = panel
+
+local bodyList = Instance.new("Frame")
+bodyList.Size = UDim2.new(1, -4, 0, 0)
+bodyList.AutomaticSize = Enum.AutomaticSize.Y
+bodyList.BackgroundTransparency = 1
+bodyList.Parent = scroll
+
+local order = 0
+local function nextOrder()
+	order = order + 1
+	return order
+end
+
+local function section(text)
+	local l = label(bodyList, text, 11, nil, C.acc, Enum.Font.GothamBold)
+	l.Size = UDim2.new(1, 0, 0, 22)
+	l.Text = "  " .. text
+	order = order + 1
+	l.LayoutOrder = order
+	return l
+end
+
+local lay = Instance.new("UIListLayout")
+lay.Padding = UDim.new(0, 6)
+lay.SortOrder = Enum.SortOrder.LayoutOrder
+lay.Parent = bodyList
+
+local pad = Instance.new("UIPadding")
+pad.PaddingTop = UDim.new(0, 2)
+pad.PaddingLeft = UDim.new(0, 2)
+pad.PaddingRight = UDim.new(0, 2)
+pad.Parent = bodyList
+
+-- 开关行
+local function switchRow(text, init, onChange)
+	order = order + 1
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 30)
+	row.BackgroundColor3 = C.bar
+	row.BackgroundTransparency = 0.35
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = bodyList
+	corner(row, 8)
+
+	local t = label(row, text, 12, UDim2.new(0, 10, 0, 0), C.txt)
+	t.Size = UDim2.new(1, -80, 1, 0)
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 54, 0, 20)
+	btn.Position = UDim2.new(1, -62, 0, 5)
+	btn.BackgroundColor3 = init and C.on or C.off
+	btn.Text = init and "开启" or "关闭"
+	btn.TextSize = 11
+	btn.Font = Enum.Font.GothamBold
+	btn.TextColor3 = init and C.acc or C.sub
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = true
+	btn.Parent = row
+	corner(btn, 6)
+
+	local enabled = init
+
+	local function paint()
+		btn.BackgroundColor3 = enabled and C.on or C.off
+		btn.TextColor3 = enabled and C.acc or C.sub
+		btn.Text = enabled and "开启" or "关闭"
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		enabled = not enabled
+		paint()
+		local ok, err = pcall(onChange, enabled)
+		if not ok then
+			warn("[夜航] " .. tostring(err))
+		end
+	end)
+
+	return row, function(v)
+		enabled = v
+		paint()
+	end
+end
+
+-- 步进行（标签 + 数值 + 两个按钮）
+local function stepRow(text, valueText, onMinus, onPlus)
+	order = order + 1
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 28)
+	row.BackgroundColor3 = C.bar
+	row.BackgroundTransparency = 0.55
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = bodyList
+	corner(row, 8)
+
+	local t = label(row, text, 11, UDim2.new(0, 10, 0, 0), C.sub)
+	t.Size = UDim2.new(0, 70, 1, 0)
+
+	local val = label(row, valueText, 12, UDim2.new(0, 78, 0, 0), C.acc, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
+	val.Size = UDim2.new(1, -170, 1, 0)
+
+	local function mini(txt, x, cb)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0, 38, 0, 20)
+		b.Position = UDim2.new(1, x, 0, 4)
+		b.BackgroundColor3 = C.off
+		b.Text = txt
+		b.TextSize = 13
+		b.Font = Enum.Font.GothamBold
+		b.TextColor3 = C.txt
+		b.BorderSizePixel = 0
+		b.Parent = row
+		corner(b, 6)
+		b.MouseButton1Click:Connect(function()
+			pcall(cb)
+		end)
+		return b
+	end
+
+	mini("－", -88, onMinus)
+	mini("＋", -44, onPlus)
+
+	return function(v)
+		val.Text = tostring(v)
+	end
+end
+
+-- 动作行
+local function actionRow(text, onPress)
+	order = order + 1
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, 0, 0, 30)
+	b.BackgroundColor3 = C.off
+	b.Text = text
+	b.TextSize = 12
+	b.Font = Enum.Font.GothamBold
+	b.TextColor3 = C.txt
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = true
+	b.LayoutOrder = order
+	b.Parent = bodyList
+	corner(b, 8)
+	b.MouseButton1Click:Connect(function()
+		task.spawn(function()
+			local ok, err = pcall(onPress)
+			if not ok then
+				warn("[夜航] " .. tostring(err))
+			end
+		end)
+	end)
+	return b
+end
+
+-- ===== 飞行 =====
+local fly = {
+	bv = nil,
+	bg = nil,
+	conn = nil,
+	humanoid = nil,
+	char = nil,
+	oldPlatform = nil,
+	oldRotate = nil,
+}
+
+local function flySpeed()
+	return math.floor(state.speed * 4)
+end
+
+local function stopFly()
+	if fly.conn then
+		pcall(function()
+			fly.conn:Disconnect()
+		end)
+	end
+	if fly.bv then
+		pcall(function()
+			fly.bv:Destroy()
+		end)
+	end
+	if fly.bg then
+		pcall(function()
+			fly.bg:Destroy()
+		end)
+	end
+	fly.bv, fly.bg, fly.conn = nil, nil, nil
+	if fly.humanoid and fly.humanoid.Parent then
+		pcall(function()
+			fly.humanoid.PlatformStand = fly.oldPlatform == true
+			fly.humanoid.AutoRotate = fly.oldRotate ~= false
+		end)
+	end
+	fly.humanoid, fly.char = nil, nil
+	state.fly = false
+end
+
+local function startFly()
+	local char = LP.Character or LP.CharacterAdded:Wait()
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hum or not hrp or hum.Health <= 0 then
+		return
+	end
+
+	stopFly()
+
+	fly.char, fly.humanoid = char, hum
+	fly.oldPlatform = hum.PlatformStand
+	fly.oldRotate = hum.AutoRotate
+	hum.PlatformStand = true
+	hum.AutoRotate = false
+
+	local bv = Instance.new("BodyVelocity")
+	bv.Name = "NightDrill_BV"
+	bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+	bv.P = 12000
+	bv.Velocity = Vector3.zero
+	bv.Parent = hrp
+
+	local bg = Instance.new("BodyGyro")
+	bg.Name = "NightDrill_BG"
+	bg.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+	bg.P = 12000
+	bg.D = 500
+	bg.CFrame = hrp.CFrame
+	bg.Parent = hrp
+
+	fly.bv, fly.bg = bv, bg
+	state.fly = true
+
+	fly.conn = RunService.RenderStepped:Connect(function()
+		if not state.fly then
+			return
+		end
+		if not (char.Parent and hum.Parent and hrp.Parent) or hum.Health <= 0 then
+			stopFly()
+			return
+		end
+		local cam = workspace.CurrentCamera
+		if not cam then
+			return
+		end
+
+		local move = hum.MoveDirection
+		local fx = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+		local rx = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+		if fx.Magnitude < 0.001 then
+			fx = Vector3.new(0, 0, -1)
+		else
+			fx = fx.Unit
+		end
+		if rx.Magnitude < 0.001 then
+			rx = Vector3.new(1, 0, 0)
+		else
+			rx = rx.Unit
+		end
+
+		local ix = move:Dot(rx)
+		local iz = move:Dot(fx)
+		local dir = cam.CFrame.RightVector * ix + cam.CFrame.LookVector * iz
+		local vel = Vector3.zero
+		if dir.Magnitude > 0.001 then
+			vel = dir.Unit * flySpeed()
+		end
+
+		if fly.bv and fly.bv.Parent then
+			fly.bv.Velocity = vel
+		end
+		if fly.bg and fly.bg.Parent then
+			fly.bg.CFrame = CFrame.new(hrp.Position, hrp.Position + cam.CFrame.LookVector)
+		end
+	end)
+end
+
+-- ===== 吸废料 =====
+local BLACK = {
+	Baseplate = true,
+	SpawnLocation = true,
+	Camera = true,
+	Workspace = true,
+	HumanoidRootPart = true,
+}
+
+local pulled = setmetatable({}, { __mode = "k" })
+
+local function scrapTargets()
+	local out = {}
+	local char = LP.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return out
+	end
+	local origin = hrp.Position
+	local range = RANGES[state.rangeIdx] or 1e9
+	local used = {}
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") and not obj.Anchored and not BLACK[obj.Name] then
+			local ok = true
+			if obj:IsDescendantOf(char) or pulled[obj] then
+				ok = false
+			end
+			if ok then
+				local model = obj:FindFirstAncestorOfClass("Model")
+				if model then
+					if model:FindFirstChildOfClass("Humanoid") then
+						ok = false
+					end
+				end
+			end
+			if ok then
+				local okPos, pos = pcall(function()
+					return obj.Position
+				end)
+				if okPos and pos and (pos - origin).Magnitude <= range then
+					local model = obj:FindFirstAncestorOfClass("Model")
+					if model then
+						if not used[model] then
+							used[model] = true
+							table.insert(out, { part = obj, model = model })
+						end
+					else
+						table.insert(out, { part = obj })
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function pullScrap()
+	local char = LP.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return 0
+	end
+	local list = scrapTargets()
+	local base = hrp.Position
+	local n = 0
+
+	for _, item in ipairs(list) do
+		if n >= 150 then
+			break
+		end
+		local part = item.part
+		if part and part.Parent and not pulled[part] then
+			local a = math.random() * math.pi * 2
+			local r = math.random() * 4
+			local target = base + Vector3.new(math.cos(a) * r, 2.2, math.sin(a) * r)
+			local ok = pcall(function()
+				if item.model and item.model.Parent and item.model.PrimaryPart == part then
+					item.model:PivotTo(CFrame.new(target))
+				else
+					part.CFrame = CFrame.new(target)
+				end
+				part.AssemblyLinearVelocity = Vector3.zero
+				part.AssemblyAngularVelocity = Vector3.zero
+			end)
+			if ok then
+				pulled[part] = true
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+
+-- ===== 一键开箱 =====
+local CHEST_NAMES = {
+	Chest = true,
+	chest = true,
+	CommonChest = true,
+	GoldChest = true,
+	DiamondChest = true,
+	VoidChest = true,
+	TreasureChest = true,
+	treasure_chest = true,
+	LockedChest = true,
+}
+
+local function isChest(obj)
+	if not (obj:IsA("Model") or obj:IsA("BasePart")) then
+		return false
+	end
+	if CHEST_NAMES[obj.Name] then
+		return true
+	end
+	local low = string.lower(obj.Name)
+	if string.find(low, "chest", 1, true) then
+		return true
+	end
+	return false
+end
+
+local function chestModel(obj)
+	if obj:IsA("Model") then
+		return obj
+	end
+	return obj:FindFirstAncestorOfClass("Model") or obj
+end
+
+local function chestPrompt(model)
+	local fallback = nil
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("ProximityPrompt") then
+			if d.Enabled then
+				return d
+			end
+			fallback = fallback or d
+		end
+	end
+	return fallback
+end
+
+local function hasLock(model)
+	for _, d in ipairs(model:GetDescendants()) do
+		local n = string.lower(d.Name)
+		if string.find(n, "lock", 1, true) and (d:IsA("BillboardGui") or d:IsA("ImageLabel") or d:IsA("TextLabel")) then
+			return true
+		end
+	end
+	return false
+end
+
+local function firePrompt(prompt)
+	local ok = pcall(function()
+		fireproximityprompt(prompt)
+	end)
+	if ok then
+		return true
+	end
+	ok = pcall(function()
+		prompt:InputHoldBegin()
+		task.wait(0.15)
+		prompt:InputHoldEnd()
+	end)
+	return ok
+end
+
+local function listChests()
+	local char = LP.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local origin = hrp and hrp.Position or Vector3.zero
+	local seen = {}
+	local out = {}
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if isChest(obj) then
+			local model = chestModel(obj)
+			if model and not seen[model] and not hasLock(model) then
+				local prompt = chestPrompt(model)
+				if prompt and prompt.Enabled then
+					seen[model] = true
+					local pos
+					local okPos = pcall(function()
+						pos = obj:IsA("BasePart") and obj.Position or obj:GetPivot().Position
+					end)
+					if okPos and pos then
+						table.insert(out, { model = model, prompt = prompt, pos = pos, dist = (pos - origin).Magnitude })
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(out, function(a, b)
+		return a.dist < b.dist
+	end)
+	return out
+end
+
+local openStatus
+local openStop = false
+
+-- ===== 顶层面板搭建 =====
+section("飞行")
+
+switchRow("飞行模式", false, function(on)
+	if on then
+		startFly()
+	else
+		stopFly()
+	end
+end)
+
+local setSpeedText = stepRow("速度", tostring(state.speed), function()
+	state.speed = math.max(1, state.speed - 5)
+	setSpeedText(state.speed)
+end, function()
+	state.speed = math.min(400, state.speed + 5)
+	setSpeedText(state.speed)
+end)
+
+section("吸废料")
+
+switchRow("自动吸附", false, function(on)
+	state.scrap = on
+	if not on then
+		state.scrapCount = 0
+	end
+end)
+
+local setRangeText = stepRow("范围", RANGE_LABEL[state.rangeIdx], function()
+	state.rangeIdx = state.rangeIdx - 1
+	if state.rangeIdx < 1 then
+		state.rangeIdx = #RANGES
+	end
+	setRangeText(RANGE_LABEL[state.rangeIdx])
+end, function()
+	state.rangeIdx = state.rangeIdx + 1
+	if state.rangeIdx > #RANGES then
+		state.rangeIdx = 1
+	end
+	setRangeText(RANGE_LABEL[state.rangeIdx])
+end)
+
+local scrapInfo = label(bodyList, "已吸附 0", 11, nil, C.sub)
+scrapInfo.Size = UDim2.new(1, 0, 0, 16)
+scrapInfo.Text = "  已吸附 0"
+scrapInfo.LayoutOrder = nextOrder()
+
+section("宝箱")
+
+local openBtn = actionRow("一键开启周围箱子", function()
+	if state.opening then
+		openStop = true
+		openBtn.Text = "正在停止…"
+		return
+	end
+	state.opening = true
+	openStop = false
+	openBtn.Text = "停止开箱"
+
+	local char = LP.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		state.opening = false
+		openBtn.Text = "一键开启周围箱子"
+		return
+	end
+
+	local origin = hrp.CFrame
+	local chests = listChests()
+	if #chests == 0 then
+		openStatus.Text = "没找到可开的箱子"
+		state.opening = false
+		openBtn.Text = "一键开启周围箱子"
+		return
+	end
+
+	local done, fail = 0, 0
+	for i, item in ipairs(chests) do
+		if openStop then
+			break
+		end
+		openStatus.Text = string.format("开箱 %d/%d  成功%d", i, #chests, done)
+		local holderPart = item.prompt.Parent
+		local base
+		if holderPart and holderPart:IsA("BasePart") then
+			base = holderPart.Position
+		else
+			base = item.pos
+		end
+		pcall(function()
+			hrp.CFrame = CFrame.new(base + Vector3.new(0, 3, 0))
+		end)
+		task.wait(0.04)
+		if firePrompt(item.prompt) then
+			done = done + 1
+		else
+			fail = fail + 1
+		end
+		task.wait(0.08)
+	end
+
+	pcall(function()
+		hrp.CFrame = origin
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end)
+
+	openStatus.Text = string.format("完成：成功 %d / 失败 %d", done, fail)
+	state.opening = false
+	openBtn.Text = "一键开启周围箱子"
+end)
+
+openStatus = label(bodyList, "待机", 11, nil, C.sub)
+openStatus.Size = UDim2.new(1, 0, 0, 16)
+openStatus.Text = "  待机"
+openStatus.LayoutOrder = nextOrder()
+
+section("挂机模块")
+
+local function moduleRow(name, file, tag)
+	local btn = actionRow(name, function()
+		if state.loaded[tag] then
+			btn.Text = name .. " · 已加载"
+			return
+		end
+		btn.Text = name .. " · 加载中"
+		local url = MODULE_URLS[file] or (RAW_BASE .. "modules/" .. file)
+		local ok, err = pcall(function()
+			local src = game:HttpGet(url)
+			loadstring(src)()
+		end)
+		if ok then
+			state.loaded[tag] = true
+			btn.Text = name .. " · 已加载"
+		else
+			btn.Text = name .. " · 失败"
+			warn("[夜航] 加载失败 " .. tostring(err))
+		end
+	end)
+	return btn
+end
+
+moduleRow("挂机杀怪", "kill.lua", "kill")
+moduleRow("挂机刷核心", "auto.lua", "auto")
+moduleRow("通用脚本", "general.lua", "general")
+
+section("辅助")
+
+switchRow("移速 ×2", false, function(on)
+	state.walk = on
+	local char = LP.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		pcall(function()
+			hum.WalkSpeed = on and 32 or 16
+		end)
+	end
+end)
+
+switchRow("跳跃增强", false, function(on)
+	state.jump = on
+	local char = LP.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		pcall(function()
+			hum.JumpPower = on and 75 or 50
+		end)
+	end
+end)
+
+-- ===== 吸废料循环 =====
+task.spawn(function()
+	while gui.Parent do
+		if state.scrap then
+			local ok, n = pcall(pullScrap)
+			if ok and n > 0 then
+				state.scrapCount = state.scrapCount + n
+			end
+			scrapInfo.Text = "  已吸附 " .. tostring(state.scrapCount)
+			task.wait(0.22)
+		else
+			task.wait(0.5)
+		end
+	end
+end)
+
+-- ===== 重生处理 =====
+LP.CharacterAdded:Connect(function()
+	if state.fly then
+		stopFly()
+	end
+end)
+
+-- ===== 拖动 =====
+local dragging, dragStart, startPos = false, nil, nil
+
+top.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = panel.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and dragStart then
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			local d = input.Position - dragStart
+			panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end
+end)
+
+-- ===== 折叠 / 关闭 =====
+local folded = false
+foldBtn.MouseButton1Click:Connect(function()
+	folded = not folded
+	scroll.Visible = not folded
+	if folded then
+		panel.Size = UDim2.new(0, 306, 0, 42)
+		foldBtn.Text = "＋"
+	else
+		panel.Size = UDim2.new(0, 306, 0, 372)
+		foldBtn.Text = "－"
+	end
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	openStop = true
+	if state.fly then
+		stopFly()
+	end
+	gui:Destroy()
+end)
+
+gui.AncestryChanged:Connect(function(_, parent)
+	if not parent then
+		openStop = true
+		if state.fly then
+			stopFly()
+		end
+	end
+end)
+
+section("其他")
+
+actionRow("复制本脚本链接", function()
+	pcall(function()
+		setclipboard(SELF_URL)
+	end)
+end)
+
+-- 启动提示
+openStatus.Text = "  待机 · 吸料范围 " .. RANGE_LABEL[state.rangeIdx]
