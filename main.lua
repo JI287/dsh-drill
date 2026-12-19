@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v2.0
+  夜航 · 钻探合集  v2.1
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -39,6 +39,7 @@ local state = {
 	scanInfo = "",
 	looseMode = false,
 	samples = {},
+	moduleLog = {},
 }
 
 -- 吸废料范围档位：全图优先，往下收
@@ -145,7 +146,7 @@ top.BorderSizePixel = 0
 top.Parent = panel
 corner(top, 8)
 
-local title = label(top, "夜航 · 钻探合集", 13, UDim2.new(0, 10, 0, 0), C.txt, Enum.Font.GothamBold)
+local title = label(top, "夜航 · 钻探 v2.1", 13, UDim2.new(0, 10, 0, 0), C.txt, Enum.Font.GothamBold)
 title.Size = UDim2.new(1, -90, 1, 0)
 
 local function topBtn(text, x, color)
@@ -766,6 +767,10 @@ end
 
 local function describeItem(it)
 	local bits = { it.Name }
+	local sz = itemSize(it)
+	if sz then
+		table.insert(bits, "z=" .. tostring(math.floor(sz)))
+	end
 	local rar = attrOf(it, "Rarity")
 	local cat = attrOf(it, "Category") or attrOf(it, "DisplayCategory") or attrOf(it, "Class")
 	if rar then
@@ -1108,6 +1113,10 @@ openStatus.LayoutOrder = nextOrder()
 section("挂机模块")
 
 local function logToClip(text)
+	table.insert(state.moduleLog, text)
+	while #state.moduleLog > 6 do
+		table.remove(state.moduleLog, 1)
+	end
 	pcall(function()
 		setclipboard(text)
 	end)
@@ -1343,10 +1352,42 @@ actionRow("环境诊断（模块没反应点这里）", function()
 		return ok and tostring(v) or ("失败 " .. shortMsg(v))
 	end)())
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v2.0")
+	add("版本", "v2.1")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
+	add("模块日志", #state.moduleLog > 0 and table.concat(state.moduleLog, " || ") or "无")
+	add("车辆", (function()
+		local t = {}
+		pcall(function()
+			for _, d in ipairs(workspace:GetDescendants()) do
+				if #t >= 8 then
+					break
+				end
+				if d:IsA("Model") and hasWord(low(d.Name), { "cart", "wagon", "trolley", "vehicle", "minecart", "车" }) then
+					local ok, sz = pcall(function()
+						return d:GetExtentsSize()
+					end)
+					table.insert(t, d.Name .. (ok and sz and ("(" .. math.floor(math.max(sz.X, sz.Y, sz.Z)) .. ")") or ""))
+				end
+			end
+		end)
+		return #t > 0 and table.concat(t, ",") or "无"
+	end)())
+	add("亡灵类", (function()
+		local t = {}
+		pcall(function()
+			for _, d in ipairs(workspace:GetDescendants()) do
+				if #t >= 8 then
+					break
+				end
+				if d:IsA("Model") and hasWord(low(d.Name), BLOCK_EXTRA) then
+					table.insert(t, d.Name)
+				end
+			end
+		end)
+		return #t > 0 and table.concat(t, ",") or "无"
+	end)())
 	add("PlaceId", game.PlaceId)
 	add("gethui", (function()
 		local ok, v = pcall(function()
