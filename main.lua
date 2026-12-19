@@ -91,6 +91,16 @@ gui.DisplayOrder = 9999
 gui.Parent = holder
 
 -- ===== 组件工具 =====
+local function logToClip(text)
+	table.insert(state.moduleLog, text)
+	while #state.moduleLog > 6 do
+		table.remove(state.moduleLog, 1)
+	end
+	pcall(function()
+		setclipboard(text)
+	end)
+end
+
 local function corner(o, r)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, r or 8)
@@ -127,7 +137,7 @@ end
 -- ===== 主面板 =====
 local panel = Instance.new("Frame")
 panel.Name = "main"
-panel.Size = UDim2.new(0, 306, 0, 372)
+panel.Size = UDim2.new(0, 340, 0, 500)
 panel.Position = UDim2.new(0, 14, 0, 90)
 panel.BackgroundColor3 = C.bg
 panel.BackgroundTransparency = 0.04
@@ -203,7 +213,7 @@ local function section(text)
 end
 
 local lay = Instance.new("UIListLayout")
-lay.Padding = UDim.new(0, 6)
+lay.Padding = UDim.new(0, 4)
 lay.SortOrder = Enum.SortOrder.LayoutOrder
 lay.Parent = bodyList
 
@@ -324,6 +334,7 @@ local function actionRow(text, onPress)
 	b.Parent = bodyList
 	corner(b, 8)
 	b.MouseButton1Click:Connect(function()
+		logToClip("点击：" .. tostring(b.Text))
 		task.spawn(function()
 			local ok, err = pcall(onPress)
 			if not ok then
@@ -1017,6 +1028,10 @@ section("吸废料")
 
 switchRow("自动吸附", false, function(on)
 	state.scrap = on
+	logToClip("吸附开关 = " .. tostring(on))
+	if not on then
+		state.scanInfo = "已关闭"
+	end
 	if not on then
 		state.scrapCount = 0
 	end
@@ -1111,16 +1126,6 @@ openStatus.Text = "  待机"
 openStatus.LayoutOrder = nextOrder()
 
 section("挂机模块")
-
-local function logToClip(text)
-	table.insert(state.moduleLog, text)
-	while #state.moduleLog > 6 do
-		table.remove(state.moduleLog, 1)
-	end
-	pcall(function()
-		setclipboard(text)
-	end)
-end
 
 local function shortMsg(v)
 	local t = tostring(v)
@@ -1258,10 +1263,13 @@ task.spawn(function()
 	while gui.Parent do
 		if state.scrap then
 			local ok, n = pcall(pullPass)
-			if ok and n > 0 then
+			if not ok then
+				state.scanInfo = "错误:" .. tostring(n)
+				scrapInfo.Text = "  出错：" .. shortMsg(n)
+			elseif n > 0 then
 				state.scrapCount = state.scrapCount + n
+				scrapInfo.Text = "  已吸附 " .. tostring(state.scrapCount)
 			end
-			scrapInfo.Text = "  已吸附 " .. tostring(state.scrapCount)
 			task.wait(0.2)
 		else
 			task.wait(0.5)
@@ -1307,10 +1315,10 @@ foldBtn.MouseButton1Click:Connect(function()
 	folded = not folded
 	scroll.Visible = not folded
 	if folded then
-		panel.Size = UDim2.new(0, 306, 0, 42)
+		panel.Size = UDim2.new(0, 340, 0, 42)
 		foldBtn.Text = "＋"
 	else
-		panel.Size = UDim2.new(0, 306, 0, 372)
+		panel.Size = UDim2.new(0, 340, 0, 500)
 		foldBtn.Text = "－"
 	end
 end)
@@ -1352,7 +1360,7 @@ actionRow("环境诊断（模块没反应点这里）", function()
 		return ok and tostring(v) or ("失败 " .. shortMsg(v))
 	end)())
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v2.1")
+	add("版本", "v2.2")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
