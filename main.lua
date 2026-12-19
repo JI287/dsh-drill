@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.5
+  夜航 · 钻探合集  v1.6
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -462,7 +462,7 @@ local CONS_W = { "consumable", "potion", "medkit", "bandage", "food", "drink", "
 	"apple", "banana", "bread", "meat", "steak", "juice", "syringe" }
 local JUNK_CAT = { "junk", "trash", "scrap", "rubbish", "waste", "misc" }
 
-local PK_PICK_RANGE = 27.8
+local PK_PICK_RANGE = 0
 local PK_RF = { pick = nil, lastTry = 0 }
 
 local function drillSvc(name)
@@ -516,6 +516,26 @@ local function isCorpse(it)
 	return string.find(nm, "corpse", 1, true) ~= nil or attrOf(it, "Category") == "Corpse"
 end
 
+local function isShopItem(it)
+	local tag = false
+	pcall(function()
+		tag = game:GetService("CollectionService"):HasTag(it, "ShopItem")
+	end)
+	if tag then
+		return true
+	end
+	local cat = itemCategory(it)
+	if string.find(cat, "shop", 1, true) or string.find(cat, "purchase", 1, true)
+		or string.find(cat, "forsale", 1, true) then
+		return true
+	end
+	local nm = low(it.Name)
+	if string.find(nm, "shopitem", 1, true) then
+		return true
+	end
+	return false
+end
+
 local function isFuel(it)
 	local f = it:GetAttribute("Fuel")
 	if type(f) == "number" and f > 0 then
@@ -527,6 +547,9 @@ end
 -- 上游的分类顺序，废料 = 剩下的能捡的东西
 local function classifyItem(it)
 	if it == nil or isCorpse(it) then
+		return nil
+	end
+	if isShopItem(it) then
 		return nil
 	end
 	if isFuel(it) then
@@ -634,8 +657,8 @@ end
 
 local function slotCF(i, root)
 	local ang = (i or 1) * 2.399963
-	local r = 5 + 0.6 * math.sqrt((i or 1) * 4)
-	local localCF = CFrame.new(math.cos(ang) * r, 2.5, math.abs(math.sin(ang)) * r * 0.9 + 1.5)
+	local r = 1.4 + 0.5 * ((i or 1) % 3)
+	local localCF = CFrame.new(math.cos(ang) * r, 1.2, math.sin(ang) * r)
 	local world = (root.CFrame * localCF).Position
 	return CFrame.new(world, Vector3.new(root.Position.X, world.Y, root.Position.Z))
 end
@@ -656,6 +679,9 @@ local function describeItem(it)
 	end
 	if cat then
 		table.insert(bits, "C=" .. cat)
+	end
+	if isShopItem(it) then
+		table.insert(bits, "S")
 	end
 	return table.concat(bits, ":")
 end
@@ -722,7 +748,13 @@ local function pullOne(item, slot)
 		pcall(function()
 			pick:InvokeServer(item)
 		end)
-		task.wait(0.05)
+		task.wait(0.12)
+		if item.Parent ~= nil then
+			pcall(function()
+				pick:InvokeServer(item)
+			end)
+			task.wait(0.08)
+		end
 	end
 	return item.Parent == nil
 end
@@ -735,7 +767,7 @@ local function pullPass()
 	local list = junkList()
 	local n = 0
 	for i, rec in ipairs(list) do
-		if n >= 20 then
+		if n >= 8 then
 			break
 		end
 		local cf = itemCF(rec.item)
@@ -1168,7 +1200,7 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	add("执行器", okEx and ex or "未知")
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v1.5")
+	add("版本", "v1.6")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
