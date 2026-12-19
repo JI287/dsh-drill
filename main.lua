@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.7
+  夜航 · 钻探合集  v1.8
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -541,6 +541,17 @@ local function isShopItem(it)
 	if string.find(nm, "shopitem", 1, true) then
 		return true
 	end
+	local p = it
+	local guard = 0
+	while p and p ~= workspace and guard < 12 do
+		local an = low(p.Name)
+		if string.find(an, "shop", 1, true) or string.find(an, "store", 1, true)
+			or string.find(an, "display", 1, true) or string.find(an, "freesale", 1, true) then
+			return true
+		end
+		p = p.Parent
+		guard = guard + 1
+	end
 	for _, k in ipairs({ "Price", "Cost", "ShopPrice" }) do
 		local ok, v = pcall(function()
 			return it:GetAttribute(k)
@@ -560,51 +571,49 @@ local function isFuel(it)
 	return it.Name == "GasCan"
 end
 
--- 上游的分类顺序，废料 = 剩下的能捡的东西
+-- 规矩很简单：地上的都要（废料 + 装备都行），只排除商店货、尸体、大件、车类
+local function itemSize(it)
+	local ok, sz = pcall(function()
+		return it:GetExtentsSize()
+	end)
+	if ok and sz then
+		return math.max(sz.X, sz.Y, sz.Z)
+	end
+	local part = it
+	if not it:IsA("BasePart") then
+		part = it:FindFirstChildWhichIsA("BasePart", true)
+	end
+	if part then
+		local ok2, v = pcall(function()
+			local q = part.Size
+			return math.max(q.X, q.Y, q.Z)
+		end)
+		if ok2 then
+			return v
+		end
+	end
+	return 0
+end
+
 local function classifyItem(it)
-	if it == nil or isCorpse(it) then
+	if it == nil then
+		return nil
+	end
+	if isCorpse(it) then
 		return nil
 	end
 	if isShopItem(it) then
 		return nil
 	end
-	if isFuel(it) then
-		return "fuel"
-	end
-	if it:GetAttribute("Ammo") ~= nil or it:GetAttribute("SwingRate") ~= nil then
-		return "equip"
-	end
-	local cat = itemCategory(it)
 	local nm = low(it.Name)
-	if it:IsA("Tool") then
-		return "equip"
-	end
-	if hasWord(cat, EQUIP_W) then
-		return "equip"
-	end
-	if hasWord(cat, CONS_W) then
-		return "consum"
-	end
-	if hasWord(nm, CONS_W) then
-		return "consum"
-	end
-	if hasWord(nm, EQUIP_W) then
-		return "equip"
-	end
 	if hasWord(nm, NOT_SCRAP) then
 		return nil
 	end
-	if hasWord(nm, JUNK_NAME) then
-		return "junk"
+	local size = itemSize(it)
+	if size and size > 12 then
+		return nil
 	end
-	local rar = attrOf(it, "Rarity")
-	if hasWord(cat, JUNK_CAT) then
-		return "junk"
-	end
-	if rar ~= nil and rar ~= "" then
-		return "junk"
-	end
-	return nil
+	return "junk"
 end
 
 local function itemCF(it)
@@ -1222,7 +1231,7 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	add("执行器", okEx and ex or "未知")
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v1.7")
+	add("版本", "v1.8")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
