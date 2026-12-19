@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.8
+  夜航 · 钻探合集  v1.9
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -466,6 +466,10 @@ local JUNK_NAME = { "shoe", "sneaker", "sandal", "slipper", "tire", "tyre", "whe
 	"pipe", "tube", "jar", "wire", "statue", "bottle", "can", "cup", "plate", "bowl",
 	"gear", "cog", "spring", "bolt", "nut", "screw", "duck", "vase", "teapot", "pot" }
 
+-- 人物复活后留下的亡灵箱之类，不吸
+local BLOCK_EXTRA = { "ghost", "soul", "spirit", "grave", "tomb", "coffin", "undead",
+	"亡灵", "灵魂", "亡魂", "墓碑", "棺材" }
+
 -- 这些明显不是废料（车、矿车之类的大件）
 local NOT_SCRAP = { "minecart", "cart", "wagon", "trolley", "truck", "vehicle", "car",
 	"boat", "train", "drill", "conveyor" }
@@ -595,6 +599,19 @@ local function itemSize(it)
 	return 0
 end
 
+local function anyAncestorHas(it, words)
+	local p = it
+	local guard = 0
+	while p and p ~= workspace and guard < 15 do
+		if hasWord(low(p.Name), words) then
+			return true
+		end
+		p = p.Parent
+		guard = guard + 1
+	end
+	return false
+end
+
 local function classifyItem(it)
 	if it == nil then
 		return nil
@@ -606,7 +623,11 @@ local function classifyItem(it)
 		return nil
 	end
 	local nm = low(it.Name)
-	if hasWord(nm, NOT_SCRAP) then
+	if hasWord(nm, NOT_SCRAP) or hasWord(nm, BLOCK_EXTRA) then
+		return nil
+	end
+	-- 矿车/车里装着的东西、亡灵箱等，整个祖先链都跳过
+	if anyAncestorHas(it, NOT_SCRAP) or anyAncestorHas(it, BLOCK_EXTRA) then
 		return nil
 	end
 	local size = itemSize(it)
@@ -815,7 +836,7 @@ local function pullPass()
 			end
 		end
 	end
-	state.scanInfo = string.format("物品%d/可吸%d", #list, n)
+	state.scanInfo = string.format("候选%d/本轮拖走%d", #list, n)
 	return n
 end
 
@@ -1037,7 +1058,7 @@ local openBtn = actionRow("一键开启周围箱子", function()
 	openBtn.Text = "一键开启周围箱子"
 end)
 
-openStatus = label(bodyList, "待机", 11, nil, C.sub)
+openStatus = label(bodyList, "待机", 13, nil, C.sub)
 openStatus.Size = UDim2.new(1, 0, 0, 16)
 openStatus.Text = "  待机"
 openStatus.LayoutOrder = nextOrder()
@@ -1058,6 +1079,29 @@ local function shortMsg(v)
 	return t
 end
 
+local function guiSnapshot()
+	local t = {}
+	pcall(function()
+		local cg = game:GetService("CoreGui")
+		for _, g in ipairs(cg:GetChildren()) do
+			if g:IsA("ScreenGui") then
+				t[g.Name] = true
+			end
+		end
+	end)
+	pcall(function()
+		local pg = LP:FindFirstChild("PlayerGui")
+		if pg then
+			for _, g in ipairs(pg:GetChildren()) do
+				if g:IsA("ScreenGui") then
+					t[g.Name] = true
+				end
+			end
+		end
+	end)
+	return t
+end
+
 local function moduleRow(name, file, tag)
 	local btn = actionRow(name, function()
 		if state.loaded[tag] then
@@ -1065,6 +1109,7 @@ local function moduleRow(name, file, tag)
 			return
 		end
 		btn.Text = "下载中…"
+		openStatus.TextColor3 = C.sub
 		openStatus.Text = "  正在下载 " .. file
 		local urls = MODULE_URLS[file]
 		if type(urls) == "string" then
@@ -1084,26 +1129,41 @@ local function moduleRow(name, file, tag)
 		end
 		if not src then
 			btn.Text = name .. " · 下载失败"
+			openStatus.TextColor3 = C.danger
 			openStatus.Text = "  下载失败：" .. why
 			logToClip("[" .. name .. "] 下载失败: " .. why)
 			return
 		end
-		openStatus.Text = string.format("  已下载 %d KB，执行中", math.floor(#src / 1024))
+		openStatus.Text = string.format("  已下载 %d KB，编译中", math.floor(#src / 1024))
 		local fn, cerr = loadstring(src)
 		if not fn then
 			btn.Text = name .. " · 编译失败"
+			openStatus.TextColor3 = C.danger
 			openStatus.Text = "  编译失败：" .. shortMsg(cerr)
 			logToClip("[" .. name .. "] 编译失败: " .. tostring(cerr))
 			return
 		end
+		local before = guiSnapshot()
+		openStatus.Text = "  已编译，执行中…"
 		local okRun, rerr = pcall(fn)
+		task.wait(1.2)
+		local after = guiSnapshot()
+		local added = {}
+		for k in pairs(after) do
+			if not before[k] then
+				table.insert(added, k)
+			end
+		end
+		local addText = #added > 0 and table.concat(added, ",") or "无新增界面"
 		if okRun then
 			state.loaded[tag] = true
 			btn.Text = name .. " · 已加载"
-			openStatus.Text = "  " .. name .. " 已启动，看画面里的新窗口"
-			logToClip("[" .. name .. "] 已启动，无报错")
+			openStatus.TextColor3 = C.acc
+			openStatus.Text = "  " .. name .. " 已执行｜界面：" .. shortMsg(addText)
+			logToClip("[" .. name .. "] 执行完成，新增界面：" .. addText)
 		else
 			btn.Text = name .. " · 报错"
+			openStatus.TextColor3 = C.danger
 			openStatus.Text = "  运行报错：" .. shortMsg(rerr)
 			logToClip("[" .. name .. "] 运行报错: " .. tostring(rerr))
 		end
@@ -1230,8 +1290,15 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	end)
 	add("执行器", okEx and ex or "未知")
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
+	add("loadstring试跑", (function()
+		local ok, v = pcall(function()
+			local f = loadstring("return 1 + 1")
+			return f and f()
+		end)
+		return ok and tostring(v) or ("失败 " .. shortMsg(v))
+	end)())
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v1.8")
+	add("版本", "v1.9")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
