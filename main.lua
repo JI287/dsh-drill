@@ -40,6 +40,7 @@ local state = {
 	looseMode = false,
 	samples = {},
 	moduleLog = {},
+	movedCount = 0,
 }
 
 -- 吸废料范围档位：全图优先，往下收
@@ -92,8 +93,8 @@ gui.Parent = holder
 
 -- ===== 组件工具 =====
 local function logToClip(text)
-	table.insert(state.moduleLog, text)
-	while #state.moduleLog > 6 do
+	table.insert(state.moduleLog, string.format("%.0fs %s", os.clock() % 10000, text))
+	while #state.moduleLog > 20 do
 		table.remove(state.moduleLog, 1)
 	end
 	pcall(function()
@@ -868,7 +869,16 @@ local function pullOne(item, slot)
 			task.wait(0.08)
 		end
 	end
-	return item.Parent == nil
+	if item.Parent == nil then
+		return true
+	end
+	-- 没进背包，但确实拖到身上了，也算这一步走通
+	local now = itemCF(item)
+	if now ~= nil and root ~= nil and (now.Position - root.Position).Magnitude < 12 then
+		state.movedCount = state.movedCount + 1
+		return true
+	end
+	return false
 end
 
 local function pullPass()
@@ -1160,6 +1170,22 @@ local function guiSnapshot()
 	return t
 end
 
+local function fetchUrl(url)
+	local ok, res = pcall(function()
+		return game:GetService("HttpService"):GetAsync(url)
+	end)
+	if ok and type(res) == "string" and #res > 200 then
+		return res, "HttpService"
+	end
+	local ok2, res2 = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if ok2 and type(res2) == "string" then
+		return res2, "HttpGet"
+	end
+	return nil, tostring(ok2 and res2 or res)
+end
+
 local function moduleRow(name, file, tag)
 	local btn = actionRow(name, function()
 		logToClip("[" .. name .. "] 进入回调")
@@ -1178,14 +1204,13 @@ local function moduleRow(name, file, tag)
 		local src, why = nil, "无可用源"
 		for i, url in ipairs(urls) do
 			openStatus.Text = string.format("  下载 %s（第 %d 源）", file, i)
-			local okSrc, got = pcall(function()
-				return game:HttpGet(url)
-			end)
-			if okSrc and type(got) == "string" and #got > 200 then
+			local got, how = fetchUrl(url)
+			if got and #got > 200 then
 				src = got
+				why = how
 				break
 			end
-			why = okSrc and ("内容异常 " .. tostring(type(got) == "string" and #got or type(got))) or shortMsg(got)
+			why = tostring(how)
 		end
 		if not src then
 			btn.Text = name .. " · 下载失败"
@@ -1195,7 +1220,7 @@ local function moduleRow(name, file, tag)
 			return
 		end
 		openStatus.Text = string.format("  已下载 %d KB，编译中", math.floor(#src / 1024))
-		logToClip("[" .. name .. "] 下载完成 " .. tostring(#src) .. " 字节，编译中")
+		logToClip("[" .. name .. "] 下载完成 " .. tostring(#src) .. " 字节（" .. tostring(why) .. "），编译中")
 		local fn, cerr = loadstring(src)
 		if not fn then
 			btn.Text = name .. " · 编译失败"
@@ -1363,11 +1388,31 @@ actionRow("环境诊断（模块没反应点这里）", function()
 		return ok and tostring(v) or ("失败 " .. shortMsg(v))
 	end)())
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v2.3")
+	add("版本", "v2.4")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
 	add("模块日志", #state.moduleLog > 0 and table.concat(state.moduleLog, " || ") or "无")
+	add("拖到身上", tostring(state.movedCount))
+	add("拾取服务", (function()
+		local t = {}
+		pcall(function()
+			local cs = game:GetService("CarryInventoryService")
+			table.insert(t, "CS")
+			local rf = cs:FindFirstChild("RF") or cs.RF
+			if rf then
+				table.insert(t, "RF")
+				if rf:FindFirstChild("Pickup") or rf.Pickup then
+					table.insert(t, "Pickup")
+				end
+			end
+		end)
+		pcall(function()
+			game:GetService("DragService")
+			table.insert(t, "Drag")
+		end)
+		return #t > 0 and table.concat(t, "+") or "无"
+	end)())
 	add("车辆", (function()
 		local t = {}
 		pcall(function()
