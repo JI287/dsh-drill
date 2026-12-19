@@ -662,6 +662,8 @@ local function anyAncestorHas(it, words)
 	return false
 end
 
+local itemCF
+
 local function classifyItem(it)
 	if it == nil then
 		return nil
@@ -691,7 +693,7 @@ local function classifyItem(it)
 	return "junk"
 end
 
-local function itemCF(it)
+itemCF = function(it)
 	local cf = nil
 	pcall(function()
 		if it:IsA("Model") then
@@ -1160,6 +1162,7 @@ end
 
 local function moduleRow(name, file, tag)
 	local btn = actionRow(name, function()
+		logToClip("[" .. name .. "] 进入回调")
 		if state.loaded[tag] then
 			btn.Text = name .. " · 已加载"
 			return
@@ -1360,7 +1363,7 @@ actionRow("环境诊断（模块没反应点这里）", function()
 		return ok and tostring(v) or ("失败 " .. shortMsg(v))
 	end)())
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
-	add("版本", "v2.2")
+	add("版本", "v2.3")
 	add("最近吸附", #state.recent > 0 and table.concat(state.recent, ",") or "无")
 	add("扫描", state.scanInfo ~= "" and state.scanInfo or "未扫")
 	add("样本", #state.samples > 0 and table.concat(state.samples, ",") or "无")
