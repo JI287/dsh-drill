@@ -470,7 +470,7 @@ local SCRAP_WORDS = {
 local BLOCK_WORDS = {
 	"car", "vehicle", "truck", "bus", "bike", "boat", "heli", "plane", "train",
 	"cart", "wagon", "seat", "player", "humanoid", "npc", "monster", "mob",
-	"character", "车",
+	"character", "pet", "companion", "宠物", "车",
 }
 
 -- 顺着父链找某类实例（人、座椅在父模型里，不在零件本身）
