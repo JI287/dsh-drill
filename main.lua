@@ -1,5 +1,5 @@
 --[[
-  夜航 · 钻探合集  v1.1
+  夜航 · 钻探合集  v1.2
   一条链接启动：飞行 / 吸废料 / 一键开箱 / 挂机杀怪 / 挂机刷核心 / 通用脚本
   用法：把一个 raw 直链丢进注入器执行即可
 ]]
@@ -825,6 +825,12 @@ openStatus.LayoutOrder = nextOrder()
 
 section("挂机模块")
 
+local function logToClip(text)
+	pcall(function()
+		setclipboard(text)
+	end)
+end
+
 local function shortMsg(v)
 	local t = tostring(v)
 	if #t > 90 then
@@ -860,6 +866,7 @@ local function moduleRow(name, file, tag)
 		if not src then
 			btn.Text = name .. " · 下载失败"
 			openStatus.Text = "  下载失败：" .. why
+			logToClip("[" .. name .. "] 下载失败: " .. why)
 			return
 		end
 		openStatus.Text = string.format("  已下载 %d KB，执行中", math.floor(#src / 1024))
@@ -867,6 +874,7 @@ local function moduleRow(name, file, tag)
 		if not fn then
 			btn.Text = name .. " · 编译失败"
 			openStatus.Text = "  编译失败：" .. shortMsg(cerr)
+			logToClip("[" .. name .. "] 编译失败: " .. tostring(cerr))
 			return
 		end
 		local okRun, rerr = pcall(fn)
@@ -874,9 +882,11 @@ local function moduleRow(name, file, tag)
 			state.loaded[tag] = true
 			btn.Text = name .. " · 已加载"
 			openStatus.Text = "  " .. name .. " 已启动，看画面里的新窗口"
+			logToClip("[" .. name .. "] 已启动，无报错")
 		else
 			btn.Text = name .. " · 报错"
 			openStatus.Text = "  运行报错：" .. shortMsg(rerr)
+			logToClip("[" .. name .. "] 运行报错: " .. tostring(rerr))
 		end
 	end)
 	return btn
@@ -1003,6 +1013,36 @@ actionRow("环境诊断（模块没反应点这里）", function()
 	add("loadstring", type(loadstring) == "function" and "有" or "无")
 	add("HttpGet", typeof and type(game.HttpGet) == "function" and "有" or "无")
 	add("PlaceId", game.PlaceId)
+	add("gethui", (function()
+		local ok, v = pcall(function()
+			return gethui and gethui()
+		end)
+		return ok and (v and "有" or "空") or "无"
+	end)())
+	add("writefile", type(writefile) == "function" and "有" or "无")
+	add("getgenv", type(getgenv) == "function" and "有" or "无")
+	add("GUI", (function()
+		local names = {}
+		pcall(function()
+			local cg = game:GetService("CoreGui")
+			for _, g in ipairs(cg:GetChildren()) do
+				if g:IsA("ScreenGui") then
+					table.insert(names, "C:" .. g.Name)
+				end
+			end
+		end)
+		pcall(function()
+			local pg = LP:FindFirstChild("PlayerGui")
+			if pg then
+				for _, g in ipairs(pg:GetChildren()) do
+					if g:IsA("ScreenGui") then
+						table.insert(names, "P:" .. g.Name)
+					end
+				end
+			end
+		end)
+		return #names > 0 and table.concat(names, ",") or "无"
+	end)())
 	local urls = MODULE_URLS["kill.lua"]
 	if type(urls) == "string" then
 		urls = { urls }
